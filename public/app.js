@@ -3,7 +3,7 @@ import {
   isBrowserModelReady,
   scheduleBrowserModelLoad,
   setStatusListener,
-} from "./browser-synonyms.js?v=20260812i";
+} from "./browser-synonyms.js?v=20260812j";
 
 const form = document.getElementById("search-form");
 const input = document.getElementById("q");

@@ -555,7 +555,8 @@ body {
   right: max(0.85rem, env(safe-area-inset-right));
   bottom: max(0.85rem, env(safe-area-inset-bottom));
   z-index: 40;
-  max-width: min(20rem, calc(100vw - 1.5rem));
+  /* fixed width so loading/ready states don’t jump */
+  width: min(15.5rem, calc(100vw - 1.5rem));
   animation: model-chip-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 

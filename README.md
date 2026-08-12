@@ -56,7 +56,7 @@ Ollama is **only for indexing**, not for search synonyms.
 | **Smart** | Transformers.js ONNX embeddings + domain lexicon (nearest neighbours) | **`Xenova/paraphrase-multilingual-MiniLM-L12-v2`** (q8, ~100–120 MB first download, then browser cache) |
 
 - Loads **after** `window.load` + idle (does not block first paint).
-- Chip in the corner shows progress; click for a short “what / why” dialog.
+- Fixed-width corner chip shows download progress / ready state; click opens an about dialog.
 - Server only receives an `expandMap` (list of synonym strings) — inference stays on the device.
 
 No local Ollama / server LLM for synonym expand.

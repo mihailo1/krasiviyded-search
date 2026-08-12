@@ -53,7 +53,7 @@ Schema: `clothing`, `gait_pose`, `environment`, `tags`. Prefer Apple Silicon Met
 
 Model: **`Xenova/paraphrase-multilingual-MiniLM-L12-v2`** (q8 ONNX via `@huggingface/transformers`, ~100–120 MB once, browser cache).
 
-Load: `scheduleBrowserModelLoad()` after `window.load` + idle. UI chip `#model-chip` + about `#model-about`.
+Load: `scheduleBrowserModelLoad()` after `window.load` + idle. Fixed-width UI chip `#model-chip` + about `#model-about` (page scroll locked while open).
 
 **Do not** reintroduce local Ollama or server `expand=llm` for the product search UI.
 
