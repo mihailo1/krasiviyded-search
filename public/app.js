@@ -3,7 +3,7 @@ import {
   isBrowserModelReady,
   scheduleBrowserModelLoad,
   setStatusListener,
-} from "./browser-synonyms.js?v=20260812h";
+} from "./browser-synonyms.js?v=20260812i";
 
 const form = document.getElementById("search-form");
 const input = document.getElementById("q");
@@ -598,6 +598,7 @@ async function runSmartPhase(query, gen, hardPayload) {
 
 function openModelAbout() {
   if (!modelAbout) return;
+  lockPageScroll();
   if (typeof modelAbout.showModal === "function") modelAbout.showModal();
   else modelAbout.setAttribute("open", "");
 }
@@ -606,6 +607,8 @@ function closeModelAbout() {
   if (!modelAbout) return;
   if (modelAbout.open) modelAbout.close();
   else modelAbout.removeAttribute("open");
+  // only unlock if photo lightbox is not open
+  if (!lightbox?.open) unlockPageScroll();
 }
 
 function updateModelChip(st, detail = "") {
@@ -624,27 +627,31 @@ function updateModelChip(st, detail = "") {
     if (modelChipTitle) modelChipTitle.textContent = "Синонимы";
     if (modelChipSub) {
       modelChipSub.textContent =
-        detail && detail.includes("%")
-          ? "скачиваем on-device модель"
-          : detail || "скачиваем on-device модель";
+        detail && !String(detail).includes("%") && detail.length < 28
+          ? detail
+          : "скачиваем on-device модель";
     }
     if (modelChipPct) {
       const m = String(detail).match(/(\d+)\s*%/);
-      modelChipPct.textContent = m ? `${m[1]}%` : "…";
-      modelChipPct.hidden = false;
+      // only show digits when we have a real percent — no ellipsis filler
+      if (m) {
+        modelChipPct.textContent = `${m[1]}%`;
+        modelChipPct.hidden = false;
+      } else {
+        modelChipPct.textContent = "";
+        modelChipPct.hidden = true;
+      }
     }
     return;
   }
 
   if (st === "ready") {
     if (modelChipTitle) modelChipTitle.textContent = "Синонимы готовы";
-    if (modelChipSub) modelChipSub.textContent = "поиск шире · в браузере";
+    if (modelChipSub) modelChipSub.textContent = "поиск расширен";
     if (modelChipPct) {
       modelChipPct.textContent = "✓";
       modelChipPct.hidden = false;
     }
-    // keep chip visible but quieter after a moment
-    modelChip.classList.add("is-ready");
     return;
   }
 
@@ -655,7 +662,6 @@ function updateModelChip(st, detail = "") {
       modelChipPct.textContent = "!";
       modelChipPct.hidden = false;
     }
-    modelChip.classList.add("is-error");
   }
 }
 
@@ -761,6 +767,13 @@ modelChipBtn?.addEventListener("click", openModelAbout);
 modelAboutClose?.addEventListener("click", closeModelAbout);
 modelAbout?.addEventListener("click", (e) => {
   if (e.target === modelAbout) closeModelAbout();
+});
+modelAbout?.addEventListener("close", () => {
+  if (!lightbox?.open) unlockPageScroll();
+});
+modelAbout?.addEventListener("cancel", (e) => {
+  e.preventDefault();
+  closeModelAbout();
 });
 // Heavy ONNX weights only after page load + idle
 scheduleBrowserModelLoad();
