@@ -1,0 +1,13 @@
+node_modules
+.env
+.env.*
+data/images
+data/user.session
+data/cache
+data/*.log
+data/index-progress.log
+data/vercel-dev.log
+data/index.pid
+*.log
+.DS_Store
+.git

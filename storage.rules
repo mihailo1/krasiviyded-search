@@ -1,0 +1,10 @@
+rules_version = '2';
+// Public read for search images. Writes only via Admin SDK (service account).
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /krasiviyded-search/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+  }
+}

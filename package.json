@@ -1,0 +1,37 @@
+{
+  "name": "krasiviyded-search",
+  "version": "0.1.0",
+  "description": "Visual search over @krasiviyded Telegram channel photos",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "vercel-dev": "vercel dev --listen 3456",
+    "index": "node src/scripts/index-channel.js",
+    "index:fresh": "node src/scripts/index-channel.js --fresh",
+    "index:dry": "node src/scripts/index-channel.js --dry-run --limit 5",
+    "index:watch": "tail -n 40 -f data/index-progress.log",
+    "blob:upload": "node src/scripts/upload-images-to-blob.js",
+    "r2:upload": "node src/scripts/upload-images-to-r2.js",
+    "search:cli": "node src/scripts/search-cli.js",
+    "login": "node src/scripts/login.js",
+    "env-check": "node src/scripts/print-env.js",
+    "firebase:upload": "node src/scripts/upload-images-to-firebase.js"
+  },
+  "keywords": [
+    "telegram",
+    "search",
+    "vision",
+    "krasiviyded"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1108.0",
+    "@vercel/blob": "^1.1.1",
+    "dotenv": "^16.4.7",
+    "firebase-admin": "^13.10.0",
+    "openai": "^4.104.0",
+    "telegram": "^2.26.22"
+  }
+}

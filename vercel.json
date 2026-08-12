@@ -1,0 +1,21 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "version": 2,
+  "framework": null,
+  "installCommand": "npm install",
+  "buildCommand": "echo 'no build step'",
+  "outputDirectory": "public",
+  "functions": {
+    "api/search.js": {
+      "maxDuration": 30,
+      "includeFiles": "data/index.json"
+    },
+    "api/stats.js": {
+      "maxDuration": 10,
+      "includeFiles": "data/index.json"
+    },
+    "api/media.js": {
+      "maxDuration": 10
+    }
+  }
+}
