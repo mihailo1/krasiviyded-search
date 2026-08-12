@@ -55,6 +55,8 @@ Model: **`Xenova/paraphrase-multilingual-MiniLM-L12-v2`** (q8 ONNX via `@hugging
 
 Load: `scheduleBrowserModelLoad()` after `window.load` + idle. Fixed-width UI chip `#model-chip` + about `#model-about` (page scroll locked while open).
 
+Caching: Transformers.js `env.useBrowserCache` for weights; lexicon vectors in IndexedDB (`krasiviyded-synonyms`). Bump `BANK_CACHE_VERSION` when lexicon/model changes. Progress UI must not look like a full re-download on cache hits.
+
 **Do not** reintroduce local Ollama or server `expand=llm` for the product search UI.
 
 ## Agent do / don’t

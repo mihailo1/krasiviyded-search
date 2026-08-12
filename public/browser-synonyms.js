@@ -26,6 +26,12 @@ let bankVecs = [];
 const expandCache = new Map();
 
 const MODEL_ID = "Xenova/paraphrase-multilingual-MiniLM-L12-v2";
+const MODEL_DTYPE = "q8";
+/** Bump when lexicon or model id changes so IDB bank is rebuilt */
+const BANK_CACHE_VERSION = 2;
+const IDB_NAME = "krasiviyded-synonyms";
+const IDB_STORE = "kv";
+const BANK_KEY = `bank:v${BANK_CACHE_VERSION}:${MODEL_ID}:${MODEL_DTYPE}`;
 /** Min cosine similarity to keep a bank term as synonym */
 const SIM_THRESHOLD = 0.42;
 const TOP_K = 10;
@@ -104,6 +110,88 @@ function setStatus(next, detail = "") {
   } catch {
     /* ignore UI errors */
   }
+}
+
+// ── IndexedDB: persist lexicon embeddings across visits ──────────
+
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === "undefined") {
+      reject(new Error("no indexedDB"));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("idb open failed"));
+  });
+}
+
+/**
+ * @param {string} key
+ * @returns {Promise<any>}
+ */
+async function idbGet(key) {
+  try {
+    const db = await idbOpen();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readonly");
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * @param {string} key
+ * @param {any} value
+ */
+async function idbSet(key, value) {
+  try {
+    const db = await idbOpen();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, "readwrite");
+      tx.objectStore(IDB_STORE).put(value, key);
+      tx.oncomplete = () => resolve(null);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn("[browser-synonyms] idb write failed:", err);
+  }
+}
+
+/**
+ * @returns {Promise<boolean>} true if bank restored into bankTerms/bankVecs
+ */
+async function loadBankFromIdb() {
+  const raw = await idbGet(BANK_KEY);
+  if (!raw?.terms?.length || !raw?.vecs?.length) return false;
+  if (raw.terms.length !== raw.vecs.length) return false;
+  bankTerms = raw.terms;
+  bankVecs = raw.vecs.map((arr) =>
+    arr instanceof Float32Array ? arr : Float32Array.from(arr),
+  );
+  return bankVecs.length > 0 && bankVecs[0]?.length > 0;
+}
+
+async function saveBankToIdb() {
+  // Store as plain arrays for structured clone reliability
+  await idbSet(BANK_KEY, {
+    modelId: MODEL_ID,
+    dtype: MODEL_DTYPE,
+    version: BANK_CACHE_VERSION,
+    terms: bankTerms,
+    vecs: bankVecs.map((v) => Array.from(v)),
+    savedAt: Date.now(),
+  });
 }
 
 /**
@@ -201,7 +289,9 @@ export function scheduleBrowserModelLoad() {
 }
 
 /**
- * Load Transformers.js + model + precompute lexicon embeddings.
+ * Load Transformers.js + model + lexicon embeddings.
+ * Weights use the browser Cache API; lexicon vectors are stored in IndexedDB
+ * so revisits skip the expensive re-embed pass (what felt like “re-download”).
  */
 export async function loadBrowserModel() {
   if (status === "ready" && extractor) return true;
@@ -220,56 +310,94 @@ export async function loadBrowserModel() {
     return status === "ready";
   }
 
-  setStatus("loading", "скачиваю ONNX…");
+  setStatus("loading", "загрузка…");
+  let sawNetworkProgress = false;
+  let lastProgressAt = 0;
 
   try {
+    // Restore synonym bank first (instant on 2nd+ visit)
+    const bankCached = await loadBankFromIdb();
+    if (bankCached) {
+      setStatus("loading", "из кэша…");
+    }
+
     const mod = await import(
       /* @vite-ignore */
       "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/+esm"
     );
     const { pipeline, env } = mod;
-    // Cache weights in IndexedDB; never look for /models on our origin
+    // Same-origin Cache API for HF model files + WASM
     env.allowLocalModels = false;
+    env.allowRemoteModels = true;
     env.useBrowserCache = true;
+    if ("useWasmCache" in env) env.useWasmCache = true;
 
-    setStatus("loading", "модель MiniLM…");
+    setStatus("loading", bankCached ? "модель из кэша…" : "модель MiniLM…");
     extractor = await pipeline("feature-extraction", MODEL_ID, {
-      // quantized ONNX is smaller / faster in WASM
-      dtype: "q8",
+      dtype: MODEL_DTYPE,
       device: "wasm",
       progress_callback: (p) => {
-        if (p?.status === "progress" && p.total) {
+        // Cache hits still emit initiate/progress briefly — only show % on real transfer
+        if (p?.status === "progress" && p.total > 0) {
           const pct = Math.round((p.loaded / p.total) * 100);
-          setStatus("loading", `${pct}%`);
-        } else if (p?.status === "download" || p?.status === "initiate") {
-          setStatus("loading", p.file || p.name || "download…");
+          // Heuristic: sustained progress updates ≈ network download
+          const now = Date.now();
+          if (p.loaded < p.total && (now - lastProgressAt > 80 || pct < 95)) {
+            if (p.total > 50_000) sawNetworkProgress = true;
+          }
+          lastProgressAt = now;
+          if (sawNetworkProgress) {
+            setStatus("loading", `${pct}%`);
+          } else {
+            setStatus("loading", "из кэша…");
+          }
+        } else if (p?.status === "done" || p?.status === "ready") {
+          // no-op; final status set below
+        } else if (
+          (p?.status === "download" || p?.status === "initiate") &&
+          !sawNetworkProgress
+        ) {
+          setStatus("loading", bankCached ? "из кэша…" : "загрузка…");
         }
       },
     });
 
-    setStatus("loading", "индекс синонимов…");
-    bankTerms = normalizeLexicon(LEXICON);
-    bankVecs = [];
-    // batch in small chunks to keep UI responsive
-    const chunk = 16;
-    for (let i = 0; i < bankTerms.length; i += chunk) {
-      const slice = bankTerms.slice(i, i + chunk);
-      const vecs = await Promise.all(slice.map((t) => embedOne(t)));
-      bankVecs.push(...vecs);
-      if (i % 64 === 0) {
-        setStatus(
-          "loading",
-          `эмбеддинги ${Math.min(i + chunk, bankTerms.length)}/${bankTerms.length}`,
-        );
-        await new Promise((r) => setTimeout(r, 0));
+    if (!bankCached || bankVecs.length === 0) {
+      setStatus("loading", "строю индекс…");
+      bankTerms = normalizeLexicon(LEXICON);
+      bankVecs = [];
+      const chunk = 16;
+      for (let i = 0; i < bankTerms.length; i += chunk) {
+        const slice = bankTerms.slice(i, i + chunk);
+        const vecs = await Promise.all(slice.map((t) => embedOne(t)));
+        bankVecs.push(...vecs);
+        if (i % 64 === 0) {
+          setStatus(
+            "loading",
+            `эмбеддинги ${Math.min(i + chunk, bankTerms.length)}/${bankTerms.length}`,
+          );
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
+      await saveBankToIdb();
     }
 
-    setStatus("ready", "MiniLM · on-device");
+    try {
+      localStorage.setItem("synonym-model-ready", "1");
+    } catch {
+      /* ignore */
+    }
+
+    setStatus(
+      "ready",
+      sawNetworkProgress ? "скачано · on-device" : "кэш · on-device",
+    );
     return true;
   } catch (err) {
     extractor = null;
+    // keep bankVecs if we had them from IDB — still useless without extractor
     bankVecs = [];
+    bankTerms = [];
     setStatus("error", err?.message || "failed");
     return false;
   }

@@ -3,7 +3,7 @@ import {
   isBrowserModelReady,
   scheduleBrowserModelLoad,
   setStatusListener,
-} from "./browser-synonyms.js?v=20260812j";
+} from "./browser-synonyms.js?v=20260812k";
 
 const form = document.getElementById("search-form");
 const input = document.getElementById("q");
@@ -647,7 +647,11 @@ function updateModelChip(st, detail = "") {
 
   if (st === "ready") {
     if (modelChipTitle) modelChipTitle.textContent = "Синонимы готовы";
-    if (modelChipSub) modelChipSub.textContent = "поиск расширен";
+    if (modelChipSub) {
+      modelChipSub.textContent = detail?.includes("кэш")
+        ? "поиск расширен · кэш"
+        : "поиск расширен";
+    }
     if (modelChipPct) {
       modelChipPct.textContent = "✓";
       modelChipPct.hidden = false;

@@ -57,6 +57,7 @@ Ollama is **only for indexing**, not for search synonyms.
 
 - Loads **after** `window.load` + idle (does not block first paint).
 - Fixed-width corner chip shows download progress / ready state; click opens an about dialog.
+- **Caching:** ONNX weights via browser Cache API; lexicon embeddings in **IndexedDB** (so revisits skip re-download + re-embed).
 - Server only receives an `expandMap` (list of synonym strings) — inference stays on the device.
 
 No local Ollama / server LLM for synonym expand.
