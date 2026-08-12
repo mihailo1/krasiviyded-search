@@ -1,3 +1,10 @@
+import {
+  expandTermsViaBrowserModel,
+  isBrowserModelReady,
+  scheduleBrowserModelLoad,
+  setStatusListener,
+} from "./browser-synonyms.js?v=20260812h";
+
 const form = document.getElementById("search-form");
 const input = document.getElementById("q");
 const qClear = document.getElementById("q-clear");
@@ -7,6 +14,14 @@ const statusEl = document.getElementById("status");
 const meta = document.getElementById("meta");
 const indexInfo = document.getElementById("index-info");
 const hints = document.getElementById("hints");
+
+const modelChip = document.getElementById("model-chip");
+const modelChipBtn = document.getElementById("model-chip-btn");
+const modelChipTitle = document.getElementById("model-chip-title");
+const modelChipSub = document.getElementById("model-chip-sub");
+const modelChipPct = document.getElementById("model-chip-pct");
+const modelAbout = document.getElementById("model-about");
+const modelAboutClose = document.getElementById("model-about-close");
 
 function syncClearButton() {
   if (!qClear) return;
@@ -46,16 +61,6 @@ let shownIds = [];
 let debounceTimer = 0;
 /** Bumps on every new search to drop stale smart responses */
 let searchGen = 0;
-
-/** Local Ollama for browser-side synonym expand (works even if site is on Vercel). */
-const LOCAL_OLLAMA =
-  (typeof localStorage !== "undefined" &&
-    localStorage.getItem("ollamaHost")) ||
-  "http://127.0.0.1:11434";
-const LOCAL_OLLAMA_MODEL =
-  (typeof localStorage !== "undefined" &&
-    localStorage.getItem("ollamaTextModel")) ||
-  "qwen3-vl:8b";
 
 /** Progressive image reveal: soft placeholder → blur-up → sharp */
 function bindImageReveal(img, mediaEl) {
@@ -297,8 +302,8 @@ function syncCaptionOverflow() {
 }
 
 /**
- * Size dialog to image aspect ratio, fitting inside the viewport
- * (leave room for tags/footer under the photo).
+ * Size dialog to image aspect ratio so the **entire** dialog (photo + tags + TG link)
+ * fits on screen with no scroll.
  */
 function fitLightboxToImage() {
   if (!lbImg || !lightbox) return;
@@ -306,23 +311,57 @@ function fitLightboxToImage() {
   const nh = lbImg.naturalHeight;
   if (!nw || !nh) return;
 
-  // Measure footer after tags render
-  const bodyH = lbBody?.offsetHeight || 72;
-  const pad = 20; // outer margin from viewport edges
+  const pad = 16; // outer margin from viewport edges
   const maxW = Math.max(200, Math.min(window.innerWidth - pad, 1100));
-  const maxH = Math.max(160, window.innerHeight - pad - bodyH);
+  const maxDialogH = Math.max(220, window.innerHeight - pad);
 
-  const scale = Math.min(maxW / nw, maxH / nh);
-  const w = Math.max(1, Math.round(nw * scale));
-  const h = Math.max(1, Math.round(nh * scale));
+  // Measure footer at target width (tags wrap depends on width)
+  lightbox.style.width = `${maxW}px`;
+  lightbox.style.maxWidth = `${maxW}px`;
+  // temp image size so body can layout
+  lbImg.style.width = `${maxW}px`;
+  lbImg.style.height = "auto";
+  lbImg.style.maxWidth = "none";
+  lbImg.style.maxHeight = "none";
+  void lightbox.offsetHeight;
+
+  let bodyH = lbBody?.offsetHeight || 56;
+  // safety: tags + link strip never claimed smaller than this
+  bodyH = Math.max(bodyH, 48);
+
+  let maxImgH = Math.max(120, maxDialogH - bodyH);
+  let scale = Math.min(maxW / nw, maxImgH / nh);
+  let w = Math.max(1, Math.round(nw * scale));
+  let h = Math.max(1, Math.round(nh * scale));
 
   lbImg.style.width = `${w}px`;
   lbImg.style.height = `${h}px`;
-  lbImg.style.maxWidth = "none";
-  lbImg.style.maxHeight = "none";
-
   lightbox.style.width = `${w}px`;
-  lightbox.style.maxWidth = `${maxW}px`;
+
+  // Second pass: body height may change at final width; shrink photo if needed
+  void lightbox.offsetHeight;
+  bodyH = Math.max(lbBody?.offsetHeight || 56, 48);
+  maxImgH = Math.max(120, maxDialogH - bodyH);
+  if (h > maxImgH) {
+    scale = Math.min(maxW / nw, maxImgH / nh);
+    w = Math.max(1, Math.round(nw * scale));
+    h = Math.max(1, Math.round(nh * scale));
+    lbImg.style.width = `${w}px`;
+    lbImg.style.height = `${h}px`;
+    lightbox.style.width = `${w}px`;
+  }
+
+  // Final guard: if dialog still overflows, scale down proportionally
+  void lightbox.offsetHeight;
+  const dialogH = lightbox.offsetHeight;
+  if (dialogH > maxDialogH && dialogH > 0) {
+    const f = maxDialogH / dialogH;
+    w = Math.max(1, Math.round(w * f));
+    h = Math.max(1, Math.round(h * f));
+    lbImg.style.width = `${w}px`;
+    lbImg.style.height = `${h}px`;
+    lightbox.style.width = `${w}px`;
+  }
 }
 
 function resetLightboxSize() {
@@ -375,7 +414,7 @@ function openLightbox(item) {
   lbImg.alt = item.clothing || item.description || "";
   lbDesc.textContent = formatDetail(item);
   lbTags.innerHTML = (item.tags || [])
-    .slice(0, 40)
+    .slice(0, 14)
     .map((t) => `<span>${escapeHtml(t)}</span>`)
     .join("");
   lbLink.href = item.messageLink || "#";
@@ -487,69 +526,7 @@ lightbox.addEventListener("click", (e) => {
 });
 lightbox.addEventListener("close", () => setCaptionExpanded(false));
 
-/**
- * Ask local Ollama (browser → 127.0.0.1) for synonym map.
- * Requires Ollama running + CORS (OLLAMA_ORIGINS including your site origin).
- * @param {string[]} terms
- * @returns {Promise<Record<string, string[]> | null>}
- */
-async function expandTermsViaLocalOllama(terms) {
-  if (!terms?.length) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 14_000);
-  const prompt = `Expand photo-search terms to synonyms (RU+EN, clothing/pose/place).
-Reply ONLY JSON object: each key = original term, value = array of 4-12 synonyms including the original.
-Terms: ${JSON.stringify(terms)}`;
-
-  try {
-    const res = await fetch(`${LOCAL_OLLAMA}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: LOCAL_OLLAMA_MODEL,
-        stream: false,
-        format: "json",
-        think: false,
-        options: { temperature: 0.2, num_predict: 280 },
-        messages: [{ role: "user", content: prompt }],
-      }),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text =
-      data?.message?.content ||
-      data?.response ||
-      (Array.isArray(data?.message)
-        ? data.message.map((m) => m.content).join("")
-        : "");
-    if (!text) return null;
-    const parsed = JSON.parse(typeof text === "string" ? text : String(text));
-    if (!parsed || typeof parsed !== "object") return null;
-    /** @type {Record<string, string[]>} */
-    const map = {};
-    for (const t of terms) {
-      const raw = parsed[t] ?? parsed[t.toLowerCase()] ?? [];
-      const list = Array.isArray(raw) ? raw : [String(raw)];
-      map[t] = list.map((x) => String(x).toLowerCase().trim()).filter(Boolean);
-    }
-    return map;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Server-side LLM expand (works with vercel dev + local Ollama). */
-async function fetchSmartServer(query) {
-  const url = `/api/search?q=${encodeURIComponent(query)}&limit=48&expand=llm`;
-  const res = await fetch(url);
-  if (!res.ok) return null;
-  return res.json();
-}
-
-/** Re-search with client-provided synonym map. */
+/** Re-search with client-provided synonym map (from on-device ONNX model). */
 async function fetchSmartWithMap(query, expandMap) {
   const res = await fetch("/api/search", {
     method: "POST",
@@ -560,22 +537,16 @@ async function fetchSmartWithMap(query, expandMap) {
   return res.json();
 }
 
+/**
+ * Smart synonyms: only on-device browser model (no Ollama).
+ * Append-only — never reshuffles hard results.
+ */
 async function runSmartPhase(query, gen, hardPayload) {
-  // Prefer browser → local Ollama (works while browsing prod from home machine)
-  let expandMap = await expandTermsViaLocalOllama(hardPayload.terms || []);
+  const terms = hardPayload.terms || [];
+  const expandMap = await expandTermsViaBrowserModel(terms);
   if (gen !== searchGen) return;
 
-  let smart = null;
-  if (expandMap) {
-    smart = await fetchSmartWithMap(query, expandMap);
-  } else if (hardPayload.smartAvailable) {
-    // Local dev / remote Ollama host
-    smart = await fetchSmartServer(query);
-  }
-
-  if (gen !== searchGen) return;
-  if (!smart || smart.smartSkipped) {
-    // No model — clean up pending meta
+  if (!expandMap) {
     updateMeta(
       {
         terms: hardPayload.terms,
@@ -592,13 +563,16 @@ async function runSmartPhase(query, gen, hardPayload) {
     return;
   }
 
+  const smart = await fetchSmartWithMap(query, expandMap);
+  if (gen !== searchGen) return;
+  if (!smart) {
+    updateMeta(hardPayload, { smartExtra: 0 });
+    return;
+  }
+
   // If hard was empty, first paint smart as full replace (nothing to preserve)
   if (!shownIds.length) {
-    const withFlag = {
-      ...smart,
-      results: (smart.results || []).map((r) => ({ ...r, _smart: true })),
-    };
-    lastResults = withFlag.results;
+    lastResults = smart.results || [];
     shownIds = [];
     grid.innerHTML = "";
     if (!lastResults.length) {
@@ -620,6 +594,69 @@ async function runSmartPhase(query, gen, hardPayload) {
   }
 
   appendSmartResults(smart);
+}
+
+function openModelAbout() {
+  if (!modelAbout) return;
+  if (typeof modelAbout.showModal === "function") modelAbout.showModal();
+  else modelAbout.setAttribute("open", "");
+}
+
+function closeModelAbout() {
+  if (!modelAbout) return;
+  if (modelAbout.open) modelAbout.close();
+  else modelAbout.removeAttribute("open");
+}
+
+function updateModelChip(st, detail = "") {
+  if (!modelChip) return;
+  modelChip.hidden = false;
+  modelChip.dataset.state = st;
+  modelChip.classList.toggle("is-ready", st === "ready");
+  modelChip.classList.toggle("is-error", st === "error");
+
+  if (st === "idle") {
+    modelChip.hidden = true;
+    return;
+  }
+
+  if (st === "loading") {
+    if (modelChipTitle) modelChipTitle.textContent = "Синонимы";
+    if (modelChipSub) {
+      modelChipSub.textContent =
+        detail && detail.includes("%")
+          ? "скачиваем on-device модель"
+          : detail || "скачиваем on-device модель";
+    }
+    if (modelChipPct) {
+      const m = String(detail).match(/(\d+)\s*%/);
+      modelChipPct.textContent = m ? `${m[1]}%` : "…";
+      modelChipPct.hidden = false;
+    }
+    return;
+  }
+
+  if (st === "ready") {
+    if (modelChipTitle) modelChipTitle.textContent = "Синонимы готовы";
+    if (modelChipSub) modelChipSub.textContent = "поиск шире · в браузере";
+    if (modelChipPct) {
+      modelChipPct.textContent = "✓";
+      modelChipPct.hidden = false;
+    }
+    // keep chip visible but quieter after a moment
+    modelChip.classList.add("is-ready");
+    return;
+  }
+
+  if (st === "error") {
+    if (modelChipTitle) modelChipTitle.textContent = "Синонимы offline";
+    if (modelChipSub) modelChipSub.textContent = "жёсткий поиск всё ещё работает";
+    if (modelChipPct) {
+      modelChipPct.textContent = "!";
+      modelChipPct.hidden = false;
+    }
+    modelChip.classList.add("is-error");
+  }
 }
 
 async function runSearch(q) {
@@ -651,8 +688,7 @@ async function runSearch(q) {
     renderResults(data);
     goBtn.disabled = false;
 
-    // Phase 2 — local model synonyms; only append, never reshuffle
-    // Fire-and-forget so UI stays responsive
+    // Phase 2 — on-device ONNX synonyms; only append, never reshuffle
     runSmartPhase(query, gen, data).catch(() => {
       if (gen === searchGen) {
         updateMeta(data, { smartExtra: 0 });
@@ -720,6 +756,15 @@ function escapeAttr(s) {
 
 // Boot
 loadStats();
+setStatusListener((st, detail) => updateModelChip(st, detail));
+modelChipBtn?.addEventListener("click", openModelAbout);
+modelAboutClose?.addEventListener("click", closeModelAbout);
+modelAbout?.addEventListener("click", (e) => {
+  if (e.target === modelAbout) closeModelAbout();
+});
+// Heavy ONNX weights only after page load + idle
+scheduleBrowserModelLoad();
+
 const initial = new URLSearchParams(location.search).get("q");
 if (initial) {
   input.value = initial;

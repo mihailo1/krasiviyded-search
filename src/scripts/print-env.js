@@ -10,7 +10,6 @@ const keys = [
   ["VISION_PROVIDER", config.visionProvider],
   ["OLLAMA_HOST", config.ollamaHost],
   ["OLLAMA_VISION_MODEL", config.ollamaVisionModel],
-  ["OLLAMA_TEXT_MODEL", config.ollamaTextModel],
   ["GEMINI_API_KEY", config.geminiApiKey ? "***" : "(empty)"],
   ["GEMINI_MODEL", config.geminiModel],
   ["XAI_API_KEY", config.xaiApiKey ? "***" : "(empty)"],

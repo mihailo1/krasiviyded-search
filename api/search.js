@@ -1,7 +1,6 @@
 /**
  * GET /api/search?q=парк,скамейка&limit=48
- * GET /api/search?q=куртка&expand=llm          — server Ollama (local dev)
- * POST /api/search  { q, limit, expandMap }    — client-provided synonyms
+ * POST /api/search  { q, limit, expandMap }  — on-device browser model synonyms
  */
 import { canServerLlmExpand } from "../src/lib/config.js";
 import { searchPhotos } from "../src/lib/search.js";

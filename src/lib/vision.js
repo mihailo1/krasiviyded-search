@@ -119,8 +119,8 @@ export async function describeImage(imageBytes, mime = "image/jpeg") {
 
 /**
  * Expand search terms. Default is **offline** (instant).
- * Pass `{ llm: true }` only when you want Ollama/Gemini (slow, ~seconds).
- * Pass `{ expandMap }` to use a precomputed map (e.g. from browser → local Ollama).
+ * Pass `{ llm: true }` only for optional server-side expand (CLI / rare).
+ * Pass `{ expandMap }` for the on-device browser model (primary UI path).
  *
  * @param {string[]} terms
  * @param {{ llm?: boolean, expandMap?: Record<string, string[]> }} [opts]
@@ -129,7 +129,7 @@ export async function describeImage(imageBytes, mime = "image/jpeg") {
 export async function expandSearchTerms(terms, opts = {}) {
   if (!terms.length) return {};
 
-  // Client/server-provided map (from local Ollama in the browser, etc.)
+  // Client-provided map (on-device ONNX expand in the browser)
   if (opts.expandMap && typeof opts.expandMap === "object") {
     return mergeExpandMap(terms, opts.expandMap);
   }
